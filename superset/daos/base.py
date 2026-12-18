@@ -565,6 +565,68 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
         return item  # type: ignore
 
     @classmethod
+    def upsert(
+        cls,
+        item: T | None = None,
+        attributes: dict[str, Any] | None = None,
+        *,
+        keys: Sequence[str] | None = None,
+        skip_base_filter: bool = False,
+    ) -> T:
+        """
+        Update an existing record or create a new one without committing.
+
+        Resolves an existing row in the following order:
+        1. If ``item`` is already in ``db.session``, update it in place.
+        2. If ``keys`` is given, look up by those natural-key columns (reading
+           values from ``attributes`` first, then ``item``).
+        3. Otherwise, if a primary key value is present in ``attributes`` (under
+           ``cls.id_column_name``) or on ``item``, look up by that PK.
+
+        Delegates to ``cls.update`` when a matching row exists (or ``item`` is
+        in session) and to ``cls.create`` otherwise.
+
+        :param item: Existing or transient model instance to upsert
+        :param attributes: Attributes to apply to the model
+        :param keys: Natural-key column names used to find an existing row
+        :param skip_base_filter: Whether to skip ``cls.base_filter`` during lookup
+        :raises ValueError: If a column in ``keys`` is missing from both
+            ``attributes`` and ``item``
+        """
+        attrs = attributes or {}
+        if item is not None and item in db.session:
+            return cls.update(item=item, attributes=attributes)
+
+        existing: T | None = None
+        if keys:
+            filter_by: dict[str, Any] = {}
+            for key in keys:
+                if key in attrs:
+                    filter_by[key] = attrs[key]
+                elif item is not None and hasattr(item, key):
+                    filter_by[key] = getattr(item, key)
+                else:
+                    raise ValueError(
+                        f"Missing natural-key column '{key}' for upsert on "
+                        f"{cls.__name__}"
+                    )
+            existing = cls.find_one_or_none(
+                skip_base_filter=skip_base_filter, **filter_by
+            )
+        else:
+            pk_value = attrs.get(cls.id_column_name)
+            if pk_value is None and item is not None:
+                pk_value = getattr(item, cls.id_column_name, None)
+            if pk_value is not None:
+                existing = cls.find_by_id(pk_value, skip_base_filter=skip_base_filter)
+
+        if existing is not None:
+            target = item if item is not None else existing
+            return cls.update(item=target, attributes=attributes)
+
+        return cls.create(item=item, attributes=attributes)
+
+    @classmethod
     def soft_delete(cls, items: list[T]) -> None:
         """Mark items as soft-deleted by setting ``deleted_at``.
 

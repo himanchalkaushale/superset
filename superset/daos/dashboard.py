@@ -1768,27 +1768,20 @@ class EmbeddedDashboardDAO(BaseDAO[EmbeddedDashboard]):
     # There isn't really a regular scenario where we would rather get Embedded by id
     id_column_name = "uuid"
 
-    @staticmethod
-    def upsert(dashboard: Dashboard, allowed_domains: list[str]) -> EmbeddedDashboard:
+    @classmethod
+    def upsert(  # type: ignore[override]
+        cls,
+        dashboard: Dashboard,
+        allowed_domains: list[str],
+    ) -> EmbeddedDashboard:
         """
         Sets up a dashboard to be embeddable.
         Upsert is used to preserve the embedded_dashboard uuid across updates.
         """
-        embedded: EmbeddedDashboard = (
-            dashboard.embedded[0] if dashboard.embedded else EmbeddedDashboard()
+        existing = dashboard.embedded[0] if dashboard.embedded else None
+        embedded = super().upsert(
+            item=existing,
+            attributes={"allow_domain_list": ",".join(allowed_domains)},
         )
-        embedded.allow_domain_list = ",".join(allowed_domains)
         dashboard.embedded = [embedded]
         return embedded
-
-    @classmethod
-    def create(
-        cls,
-        item: EmbeddedDashboardDAO | None = None,
-        attributes: dict[str, Any] | None = None,
-    ) -> Any:
-        """
-        Use EmbeddedDashboardDAO.upsert() instead.
-        At least, until we are ok with more than one embedded item per dashboard.
-        """
-        raise NotImplementedError("Use EmbeddedDashboardDAO.upsert() instead.")

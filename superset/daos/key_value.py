@@ -166,6 +166,28 @@ class KeyValueDAO(BaseDAO[KeyValueEntry]):
         db.session.add(entry)
         return entry
 
+    @classmethod
+    def create(
+        cls,
+        item: KeyValueEntry | None = None,
+        attributes: dict[str, Any] | None = None,
+    ) -> KeyValueEntry:
+        attrs = dict(attributes or {})
+        attrs.setdefault("created_on", datetime.now())
+        attrs.setdefault("created_by_fk", get_user_id())
+        return super().create(item=item, attributes=attrs)
+
+    @classmethod
+    def update(
+        cls,
+        item: KeyValueEntry | None = None,
+        attributes: dict[str, Any] | None = None,
+    ) -> KeyValueEntry:
+        attrs = dict(attributes or {})
+        attrs.setdefault("changed_on", datetime.now())
+        attrs.setdefault("changed_by_fk", get_user_id())
+        return super().update(item=item, attributes=attrs)
+
     @staticmethod
     def upsert_entry(
         resource: KeyValueResource,
@@ -180,14 +202,20 @@ class KeyValueDAO(BaseDAO[KeyValueEntry]):
         Because this overwrites any existing entry for the key (expired or not), it
         does not require a prior :meth:`delete_expired_entries` call.
         """
-        if entry := KeyValueDAO.get_entry(resource, key):
-            entry.value = codec.encode(value)
-            entry.expires_on = expires_on
-            entry.changed_on = datetime.now()
-            entry.changed_by_fk = get_user_id()
-            return entry
-
-        return KeyValueDAO.create_entry(resource, value, codec, key, expires_on)
+        try:
+            encoded_value = codec.encode(value)
+        except Exception as ex:
+            raise KeyValueCreateFailedError("Unable to encode value") from ex
+        filter_ = get_filter(resource, key)
+        attributes: dict[str, Any] = {
+            **filter_,
+            "value": encoded_value,
+            "expires_on": expires_on,
+        }
+        return KeyValueDAO.upsert(
+            attributes=attributes,
+            keys=tuple(filter_.keys()),
+        )
 
     @staticmethod
     def update_entry(
